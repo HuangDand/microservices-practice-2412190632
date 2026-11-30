@@ -1,0 +1,4 @@
+# Data ID: notice-service-dev.yaml | Group: PERSONAL_GROUP | 环境: dev
+logging:
+  level:
+    com.zjgsu.hwy.notice: DEBUG

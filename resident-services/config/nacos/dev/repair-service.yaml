@@ -1,0 +1,18 @@
+# Data ID: repair-service-dev.yaml | Group: PERSONAL_GROUP | 环境: dev
+repair:
+  feature:
+    # 每个业主允许的未完成工单数（OPEN + IN_PROGRESS）
+    max-open-tickets-per-resident: 2
+
+spring:
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
+
+logging:
+  level:
+    com.zjgsu.hwy.repair: DEBUG

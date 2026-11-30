@@ -1,0 +1,4 @@
+# Data ID: gateway-service-test.yaml | Group: PERSONAL_GROUP | 环境: test
+logging:
+  level:
+    com.zjgsu.hwy.gateway: INFO

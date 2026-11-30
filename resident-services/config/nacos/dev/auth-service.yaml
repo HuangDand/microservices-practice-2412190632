@@ -1,0 +1,9 @@
+# Data ID: auth-service-dev.yaml | Group: PERSONAL_GROUP | 环境: dev
+# 注意：JWT 签名密钥不放在 Nacos，只走环境变量 JWT_SECRET
+auth:
+  jwt:
+    expiration-minutes: 120
+
+logging:
+  level:
+    com.zjgsu.hwy.auth: DEBUG

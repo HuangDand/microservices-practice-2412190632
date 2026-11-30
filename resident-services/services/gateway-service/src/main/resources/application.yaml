@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: gateway-service
+  # 从 Nacos 读取 gateway-service-${APP_ENV}.yaml；optional 保证 Nacos 不可用时仍能启动
+  config:
+    import: "optional:nacos:gateway-service-${APP_ENV:dev}.yaml?group=${NACOS_GROUP:PERSONAL_GROUP}&refreshEnabled=true"
   cloud:
     nacos:
       discovery:
@@ -11,6 +14,13 @@ spring:
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:}
         group: ${NACOS_GROUP:PERSONAL_GROUP}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+        file-extension: yaml
+        refresh-enabled: true
     # Gateway 5.0.0 起配置前缀下沉为 spring.cloud.gateway.server.webflux
     gateway:
       server:
@@ -23,6 +33,13 @@ spring:
                 - Path=/api/auth/**
               metadata:
                 auth: permitAll
+
+            # === 通知：只读，登录用户即可查看（由 RabbitMQ 事件异步生成） ===
+            - id: notification-route
+              uri: lb://notice-service
+              order: 10
+              predicates:
+                - Path=/api/notifications/**
 
             # === 报修：写操作需管理员（order 更小，优先匹配） ===
             - id: repair-admin-write
@@ -83,6 +100,8 @@ auth:
     header: Authorization
     prefix: "Bearer "
 
+# 日志级别已迁移到 Nacos：gateway-service-${APP_ENV}.yaml
+
 management:
   endpoints:
     web:
@@ -93,8 +112,3 @@ management:
       enabled: true
     health:
       show-details: never
-
-logging:
-  level:
-    org.springframework.cloud.gateway: INFO
-    com.zjgsu.hwy.gateway: DEBUG

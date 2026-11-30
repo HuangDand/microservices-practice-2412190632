@@ -33,6 +33,30 @@ services:
       retries: 40
       start_period: 60s
 
+  # ---------- RabbitMQ 消息中间件 ----------
+  # 承载报修领域事件：repair-service 生产 → notice-service 消费。
+  # 管理界面 http://localhost:15672 ，队列/交换机可在页面上直接观察。
+  rabbitmq:
+    image: rabbitmq:4.3.6-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-resident}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-resident-mq-pass-123}
+      TZ: Asia/Shanghai
+    ports:
+      - "5672:5672"          # AMQP 协议（宿主机调试）
+      - "15672:15672"        # 管理界面
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - community-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 30s
+
   # ---------- 业主服务数据库 ----------
   resident-db:
     image: mysql:8.4.11
@@ -122,6 +146,7 @@ services:
     environment:
       SERVER_PORT: 8081
       SPRING_APPLICATION_NAME: resident-service
+      APP_ENV: ${APP_ENV:-dev}
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
@@ -152,6 +177,7 @@ services:
     environment:
       SERVER_PORT: 8082
       SPRING_APPLICATION_NAME: repair-service
+      APP_ENV: ${APP_ENV:-dev}
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
@@ -159,10 +185,16 @@ services:
       DB_URL: jdbc:mysql://repair-db:3306/repair_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
       DB_USER: repair_user
       DB_PASSWORD: ${REPAIR_DB_PASSWORD:-repair-pass-123}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-resident}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-resident-mq-pass-123}
     depends_on:
       repair-db:
         condition: service_healthy
       nacos:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - community-net
@@ -182,6 +214,7 @@ services:
     environment:
       SERVER_PORT: 8083
       SPRING_APPLICATION_NAME: notice-service
+      APP_ENV: ${APP_ENV:-dev}
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
@@ -189,10 +222,16 @@ services:
       DB_URL: jdbc:mysql://notice-db:3306/notice_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
       DB_USER: notice_user
       DB_PASSWORD: ${NOTICE_DB_PASSWORD:-notice-pass-123}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-resident}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-resident-mq-pass-123}
     depends_on:
       notice-db:
         condition: service_healthy
       nacos:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
     networks:
       - community-net
@@ -238,6 +277,7 @@ services:
     environment:
       SERVER_PORT: 8084
       SPRING_APPLICATION_NAME: auth-service
+      APP_ENV: ${APP_ENV:-dev}
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
@@ -269,6 +309,7 @@ services:
       - "8080:8080"
     environment:
       SPRING_APPLICATION_NAME: gateway-service
+      APP_ENV: ${APP_ENV:-dev}
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
       NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
@@ -294,6 +335,7 @@ networks:
 
 volumes:
   nacos-data:
+  rabbitmq-data:
   resident-db-data:
   repair-db-data:
   notice-db-data:

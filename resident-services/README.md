@@ -6,6 +6,8 @@
 - Week-07：Nacos 注册中心接入
 - Week-08：OpenFeign + Spring Cloud LoadBalancer，repair-service 调用 resident-service，支持多实例负载均衡
 - Week-09：API Gateway（统一入口）+ JWT 认证（auth-service）+ 角色鉴权
+- Week-10：Nacos Config 配置中心，dev/test 多环境与动态刷新
+- Week-11：RabbitMQ 领域事件，报修创建后异步生成通知
 
 ## 服务清单
 
@@ -17,6 +19,7 @@
 | `repair-service` | `services/repair-service` | 8082 | 不映射（仅内网） | `repair_db`（3312） |
 | `notice-service` | `services/notice-service` | 8083 | 不映射（仅内网） | `notice_db`（3313） |
 | `nacos` | `nacos/nacos-server:v3.2.4` | 8848 / 9848 / 8080 | 18848 / 19848 / 18081 | `nacos-data` 数据卷 |
+| `rabbitmq` | `rabbitmq:4.3.6-management` | 5672 / 15672 | 5672 / **15672（管理界面）** | `rabbitmq-data` 数据卷 |
 
 业务服务全部**不映射宿主机端口**，对外统一通过 Gateway 入口 `http://localhost:8080` 访问。分组固定为 `PERSONAL_GROUP`。
 
@@ -51,6 +54,78 @@ bash scripts/auth-test.sh
 ```
 
 > 示例中的 `<token>` 必须替换为登录接口返回的真实值，文档不提交任何真实 Token 或密钥。
+
+## 配置中心（Nacos Config）
+
+5 个服务通过 `spring.config.import` 从 Nacos 读取 `<服务名>-<APP_ENV>.yaml`。
+
+| 环境 | Data ID 后缀 | 主要差异 |
+| --- | --- | --- |
+| dev（默认） | `-dev.yaml` | DEBUG 日志、工单上限 2、Feign 2s/5s |
+| test | `-test.yaml` | INFO 日志、工单上限 5、Feign 1.5s/3s |
+
+切换环境只需修改 `.env` 中的 `APP_ENV` 后重启。
+
+```bash
+# 1) 首次或更新配置后，先发布到 Nacos
+export NACOS_PASSWORD="..."
+bash scripts/nacos-config-init.sh all
+
+# 2) 启动
+docker compose up -d --build
+
+# 3) 验证动态配置（改 Nacos 后无需重启即生效）
+bash scripts/config-test.sh
+```
+
+完整 Data ID、Group 与用途见 [docs/configuration.md](docs/configuration.md)。
+
+## 消息队列（RabbitMQ）
+
+`repair-service` 创建工单后发布 `RepairTicketCreated` 领域事件，`notice-service` 异步消费并生成站内通知。
+
+| 项目 | 值 |
+| --- | --- |
+| Exchange | `repair.events`（topic） |
+| Routing Key | `repair.ticket.created` |
+| 业务队列 | `notice.repair-ticket-created.queue` |
+| 死信交换机 / 队列 | `repair.events.dlx` / `notice.repair-ticket-created.dlq` |
+
+管理界面：<http://localhost:15672>，账号见 `.env` 中的 `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD`。
+
+```bash
+# 启动（首次会拉取 rabbitmq:4.3.6-management 镜像）
+docker compose up -d --build
+
+# 端到端验证：创建工单 → 异步通知 → 队列/日志校验
+bash scripts/message-test.sh
+
+# 查看异步通知
+curl -H "Authorization: Bearer <token>" http://localhost:8080/api/notifications
+```
+
+事件设计、消息 JSON 示例与可靠性说明见 [docs/messaging.md](docs/messaging.md)。
+
+## 环境变量
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `NACOS_PASSWORD` | 是 | Nacos 账号密码 |
+| `JWT_SECRET` | 是 | Base64，原文 ≥32 字节，Gateway 与 Auth 共享 |
+| `APP_ENV` | 否 | `dev`（默认）或 `test` |
+| `AUTH_ADMIN_PASSWORD` | 否 | 演示账号密码，默认 `admin123` |
+| `AUTH_RESIDENT_PASSWORD` | 否 | 演示账号密码，默认 `resident123` |
+| `RABBITMQ_USERNAME` | 否 | RabbitMQ 账号，默认 `resident` |
+| `RABBITMQ_PASSWORD` | 否 | RabbitMQ 密码，默认 `resident-mq-pass-123` |
+
+本地设置方式：
+
+```bash
+cp .env.example .env
+# 编辑 .env，替换占位值
+```
+
+`.env` 已写入 `.gitignore`，不会入库。
 
 ## 前置条件
 
@@ -171,4 +246,6 @@ docker run --rm -v "${PWD}:/workspace" -w /workspace maven:3.9.16-eclipse-temuri
 | `NACOS_AUTH_TOKEN` | Nacos Token 签名密钥（Base64，原文 >= 32 字节） |
 | `NACOS_AUTH_IDENTITY_KEY` / `NACOS_AUTH_IDENTITY_VALUE` | Nacos 服务端互通身份 |
 | `DB_URL` / `DB_USER` / `DB_PASSWORD` | 各服务独立数据库连接 |
+| `RABBITMQ_HOST` / `RABBITMQ_PORT` | RabbitMQ 地址，Compose 中为 `rabbitmq:5672` |
+| `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | RabbitMQ 账号密码（仅本机 `.env`） |
 | `RESIDENT_DB_*` / `REPAIR_DB_*` / `NOTICE_DB_*` | 各数据库密码（仅本机 `.env`） |

@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: resident-service
+  # 从 Nacos 读取 resident-service-${APP_ENV}.yaml；optional 保证 Nacos 不可用时仍能启动
+  config:
+    import: "optional:nacos:resident-service-${APP_ENV:dev}.yaml?group=${NACOS_GROUP:PERSONAL_GROUP}&refreshEnabled=true"
   cloud:
     nacos:
       discovery:
@@ -11,6 +14,13 @@ spring:
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:}
         group: ${NACOS_GROUP:PERSONAL_GROUP}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+        file-extension: yaml
+        refresh-enabled: true
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3311/resident_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USER:resident_user}
@@ -22,8 +32,10 @@ spring:
       ddl-auto: update
     show-sql: false
 
+# 日志级别已迁移到 Nacos：resident-service-${APP_ENV}.yaml
+
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,env

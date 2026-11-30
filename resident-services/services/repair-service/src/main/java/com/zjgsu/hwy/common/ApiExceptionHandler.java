@@ -18,6 +18,10 @@ public class ApiExceptionHandler {
  public ResponseEntity<Map<String,String>> badRequest(IllegalArgumentException ex){
   return ResponseEntity.badRequest().body(Map.of("error",ex.getMessage()));
  }
+ @ExceptionHandler(BusinessRuleException.class)
+ public ResponseEntity<Map<String,String>> conflict(BusinessRuleException ex){
+  return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error",ex.getMessage()));
+ }
  @ExceptionHandler(MethodArgumentNotValidException.class)
  public ResponseEntity<Map<String,String>> validation(MethodArgumentNotValidException ex){
   String msg=ex.getBindingResult().getFieldErrors().stream()

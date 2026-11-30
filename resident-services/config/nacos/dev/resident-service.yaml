@@ -1,0 +1,4 @@
+# Data ID: resident-service-dev.yaml | Group: PERSONAL_GROUP | 环境: dev
+logging:
+  level:
+    com.zjgsu.hwy.resident: DEBUG

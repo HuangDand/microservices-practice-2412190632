@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: notice-service
+  # 从 Nacos 读取 notice-service-${APP_ENV}.yaml；optional 保证 Nacos 不可用时仍能启动
+  config:
+    import: "optional:nacos:notice-service-${APP_ENV:dev}.yaml?group=${NACOS_GROUP:PERSONAL_GROUP}&refreshEnabled=true"
   cloud:
     nacos:
       discovery:
@@ -11,6 +14,13 @@ spring:
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:}
         group: ${NACOS_GROUP:PERSONAL_GROUP}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+        file-extension: yaml
+        refresh-enabled: true
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3313/notice_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USER:notice_user}
@@ -21,6 +31,19 @@ spring:
     hibernate:
       ddl-auto: update
     show-sql: false
+  # 报修事件消费：监听 notice.repair-ticket-created.queue
+  # 消费抛异常时消息不重回队列，经死信交换机转入 notice.repair-ticket-created.dlq
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:resident}
+    password: ${RABBITMQ_PASSWORD:resident-mq-pass-123}
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
+
+# 日志级别已迁移到 Nacos：notice-service-${APP_ENV}.yaml
 
 management:
   endpoints:

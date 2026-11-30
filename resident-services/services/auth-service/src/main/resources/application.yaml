@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: auth-service
+  # 从 Nacos 读取 auth-service-${APP_ENV}.yaml；JWT 密钥不放入 Nacos
+  config:
+    import: "optional:nacos:auth-service-${APP_ENV:dev}.yaml?group=${NACOS_GROUP:PERSONAL_GROUP}&refreshEnabled=true"
   cloud:
     nacos:
       discovery:
@@ -11,6 +14,13 @@ spring:
         username: ${NACOS_USERNAME:nacos}
         password: ${NACOS_PASSWORD:}
         group: ${NACOS_GROUP:PERSONAL_GROUP}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+        file-extension: yaml
+        refresh-enabled: true
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3314/auth_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USER:auth_user}
@@ -22,25 +32,20 @@ spring:
       ddl-auto: update
     show-sql: false
 
-# JWT 密钥必须来自环境变量，禁止硬编码真实值
+# JWT 密钥必须来自环境变量，禁止硬编码真实值；过期时间已迁移到 Nacos
 auth:
   jwt:
     secret: ${JWT_SECRET:changeme-please-set-in-env}
     issuer: resident-services-gw
-    expiration-minutes: 120
-  # 预置账号（仅首次启动时写入，重复启动会被 idempotent upsert）
+  # 演示账号：密码可用环境变量覆盖，生产环境必须覆盖
   bootstrap:
     admin-username: admin
-    admin-password: admin123
+    admin-password: ${AUTH_ADMIN_PASSWORD:admin123}
     resident-username: resident1
-    resident-password: resident123
+    resident-password: ${AUTH_RESIDENT_PASSWORD:resident123}
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info
-
-logging:
-  level:
-    com.zjgsu.hwy.auth: DEBUG

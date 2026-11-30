@@ -1,0 +1,18 @@
+# Data ID: repair-service-test.yaml | Group: PERSONAL_GROUP | 环境: test
+repair:
+  feature:
+    # test 环境放宽上限，便于自动化脚本连续造数
+    max-open-tickets-per-resident: 5
+
+spring:
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 1500
+            read-timeout: 3000
+
+logging:
+  level:
+    com.zjgsu.hwy.repair: INFO

@@ -1,0 +1,4 @@
+# Data ID: resident-service-test.yaml | Group: PERSONAL_GROUP | 环境: test
+logging:
+  level:
+    com.zjgsu.hwy.resident: INFO
