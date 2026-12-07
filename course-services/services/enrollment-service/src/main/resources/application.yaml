@@ -4,8 +4,17 @@ server:
 spring:
   application:
     name: enrollment-service
+  config:
+    import:
+      - optional:nacos:common-mysql.yaml
+      - optional:nacos:enrollment-service-dev.yaml?refreshEnabled=true
   cloud:
     nacos:
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        namespace: ${NACOS_NAMESPACE:}
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
         username: ${NACOS_USERNAME:nacos}
@@ -21,6 +30,15 @@ spring:
     url: ${DB_URL:jdbc:mysql://localhost:3306/enrollment_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USER:course}
     password: ${DB_PASSWORD:123}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:course}
+    password: ${RABBITMQ_PASSWORD:}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
   jpa:
     open-in-view: false
     hibernate:

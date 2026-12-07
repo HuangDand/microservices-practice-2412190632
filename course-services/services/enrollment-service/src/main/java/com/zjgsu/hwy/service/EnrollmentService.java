@@ -2,11 +2,16 @@ package com.zjgsu.hwy.service;
 
 import com.zjgsu.hwy.client.CatalogClient;
 import com.zjgsu.hwy.client.StudentClient;
+import com.zjgsu.hwy.config.EnrollmentSettings;
+import com.zjgsu.hwy.outbox.OutboxWriter;
 import com.zjgsu.hwy.model.Enrollment;
 import com.zjgsu.hwy.model.EnrollmentStatus;
 import com.zjgsu.hwy.repository.EnrollmentRepository;
 import feign.FeignException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.time.LocalDateTime;
@@ -17,22 +22,31 @@ import java.util.UUID;
 @Service
 public class EnrollmentService {
 
+    private static final Logger log = LoggerFactory.getLogger(EnrollmentService.class);
+
     private final EnrollmentRepository enrollmentRepository;
     private final StudentClient studentClient;
     private final CatalogClient catalogClient;
+    private final EnrollmentSettings enrollmentSettings;
+    private final OutboxWriter outboxWriter;
 
     public EnrollmentService(EnrollmentRepository enrollmentRepository,
                              StudentClient studentClient,
-                             CatalogClient catalogClient) {
+                             CatalogClient catalogClient,
+                             EnrollmentSettings enrollmentSettings,
+                             OutboxWriter outboxWriter) {
         this.enrollmentRepository = enrollmentRepository;
         this.studentClient = studentClient;
         this.catalogClient = catalogClient;
+        this.enrollmentSettings = enrollmentSettings;
+        this.outboxWriter = outboxWriter;
     }
 
     public List<Enrollment> findAll() {
         return enrollmentRepository.findAll();
     }
 
+    @Transactional
     public Enrollment enroll(String studentId, String courseId) {
         // 1. 本地重复选课检查（不发起远程调用，重复请求在任何远程访问前即返回 409）
         if (enrollmentRepository.existsByStudentIdAndCourseId(studentId, courseId)) {
@@ -73,7 +87,53 @@ public class EnrollmentService {
         enrollment.setEnrolledAt(LocalDateTime.now());
         enrollment.setStatus(EnrollmentStatus.ACTIVE);
 
-        return enrollmentRepository.save(enrollment);
+        Enrollment saved = enrollmentRepository.save(enrollment);
+        logCapacityWarning(courseId);
+
+        // 与选课记录同一事务写入 outbox，由后台发送器异步投递
+        outboxWriter.write(studentId, courseId);
+        return saved;
+    }
+
+    /**
+     * 选课成功后读取课程容量与人数，结合动态阈值记录预警。
+     * 查询失败只记录日志，不影响已完成的选课结果。
+     */
+    private void logCapacityWarning(String courseId) {
+        try {
+            Map<String, Object> course = catalogClient.findById(courseId);
+            if (course == null) {
+                log.warn("课程 {} 容量预警查询返回空响应，选课结果已保留", courseId);
+                return;
+            }
+            int capacity = asInt(course.get("capacity"));
+            int enrolled = asInt(course.get("enrolled"));
+            if (capacity <= 0) {
+                return;
+            }
+            double threshold = enrollmentSettings.warningThreshold();
+            log.info("课程 {} 选课人数 {}/{}，当前预警阈值 {}", courseId, enrolled, capacity, threshold);
+            if (enrolled >= capacity * threshold) {
+                log.warn("课程 {} 触发容量预警：选课人数 {}/{} 已达到阈值 {}",
+                        courseId, enrolled, capacity, threshold);
+            }
+        } catch (Exception e) {
+            log.warn("课程 {} 容量预警查询失败，选课结果已保留: {}", courseId, e.getMessage());
+        }
+    }
+
+    private static int asInt(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text) {
+            try {
+                return Integer.parseInt(text);
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
     }
 
     public void withdraw(String enrollmentId) {

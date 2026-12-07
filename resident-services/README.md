@@ -8,6 +8,7 @@
 - Week-09：API Gateway（统一入口）+ JWT 认证（auth-service）+ 角色鉴权
 - Week-10：Nacos Config 配置中心，dev/test 多环境与动态刷新
 - Week-11：RabbitMQ 领域事件，报修创建后异步生成通知
+- Week-12：resident-service 多实例扩容，网关分发、共享数据库与缩容验证
 
 ## 服务清单
 

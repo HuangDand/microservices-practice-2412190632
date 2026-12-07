@@ -53,6 +53,43 @@ services:
       retries: 20
       start_period: 30s
 
+  notification-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: notification_db
+      MYSQL_USER: course
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - notification-db-data:/var/lib/mysql
+    networks:
+      - course-network
+    healthcheck:
+      test: ["CMD-SHELL", "mysql --protocol=tcp -u course -p${MYSQL_PASSWORD} -D notification_db -e \"SELECT 1;\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set in .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set in .env}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - course-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+
   nacos:
     image: nacos/nacos-server:v3.2.4
     environment:
@@ -118,6 +155,10 @@ services:
       NACOS_SERVER_ADDR: nacos:8848
       NACOS_USERNAME: nacos
       NACOS_PASSWORD: ${NACOS_PASSWORD:?set in .env}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:?set in .env}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set in .env}
     depends_on:
       user-db:
         condition: service_healthy
@@ -125,9 +166,36 @@ services:
         condition: service_healthy
       enrollment-db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
       user-service:
         condition: service_started
       catalog-service:
+        condition: service_started
+    networks:
+      - course-network
+
+  notification-service:
+    build: ./services/notification-service
+    environment:
+      SERVER_PORT: 8084
+      SPRING_APPLICATION_NAME: notification-service
+      DB_URL: jdbc:mysql://notification-db:3306/notification_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      DB_USER: course
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      NACOS_SERVER_ADDR: nacos:8848
+      NACOS_USERNAME: nacos
+      NACOS_PASSWORD: ${NACOS_PASSWORD:?set in .env}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:?set in .env}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set in .env}
+    depends_on:
+      notification-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      enrollment-service:
         condition: service_started
     networks:
       - course-network
@@ -150,6 +218,8 @@ services:
         condition: service_started
       enrollment-service:
         condition: service_started
+      notification-service:
+        condition: service_started
     networks:
       - course-network
 
@@ -160,4 +230,6 @@ volumes:
   user-db-data:
   catalog-db-data:
   enrollment-db-data:
+  notification-db-data:
+  rabbitmq-data:
   nacos-data:

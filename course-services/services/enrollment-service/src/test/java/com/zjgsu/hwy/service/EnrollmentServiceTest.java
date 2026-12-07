@@ -2,6 +2,8 @@ package com.zjgsu.hwy.service;
 
 import com.zjgsu.hwy.client.CatalogClient;
 import com.zjgsu.hwy.client.StudentClient;
+import com.zjgsu.hwy.config.EnrollmentSettings;
+import com.zjgsu.hwy.outbox.OutboxWriter;
 import com.zjgsu.hwy.model.Enrollment;
 import com.zjgsu.hwy.model.EnrollmentStatus;
 import com.zjgsu.hwy.repository.EnrollmentRepository;
@@ -35,6 +37,10 @@ class EnrollmentServiceTest {
     private StudentClient studentClient;
     @Mock
     private CatalogClient catalogClient;
+    @Mock
+    private EnrollmentSettings enrollmentSettings;
+    @Mock
+    private OutboxWriter outboxWriter;
 
     private EnrollmentService service;
 
@@ -46,7 +52,9 @@ class EnrollmentServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new EnrollmentService(enrollmentRepository, studentClient, catalogClient);
+        lenient().when(enrollmentSettings.warningThreshold()).thenReturn(0.8);
+        service = new EnrollmentService(enrollmentRepository, studentClient, catalogClient,
+                enrollmentSettings, outboxWriter);
     }
 
     /** 构造带指定状态码的 Feign 异常（404/409/5xx） */
