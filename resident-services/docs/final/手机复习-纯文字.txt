@@ -1,0 +1,209 @@
+微服务答辩 · 手机纯文字复习版
+社区居民服务｜报修 → 自动账单 → 缴费 → 到账通知｜16 步主线｜口述约 5 分 30 秒
+
+====================================
+一、口述稿（按页码直接读）
+====================================
+
+P1 封面
+老师好，我汇报的是社区居民服务微服务项目。整个项目围绕一条主线：报修 → 自动生成账单 → 缴费 → 到账通知，一共 16 步，每一步都能落到具体代码和真实运行结果。
+
+P2 全局架构与基础配置
+先看整体架构。后端 6 个业务服务：gateway、auth、resident、repair、payment、notice；搭配 5 个独立的 MySQL 数据库；再加上 Nacos、RabbitMQ、Zipkin、Prometheus、Grafana，一共 16 个容器。浏览器只访问网关，网关按服务名转发；服务之间的同步校验走 OpenFeign，异步事件走 RabbitMQ。
+
+P3 其他基础业务
+登录、业主档案、公告、通知查询属于基础业务，结构一样，快速带过。
+
+P4 主线总览
+重点看主线：报修 10 步，缴费到通知 6 步。
+
+P5 16 步全链路架构图
+这张图把 16 步串起来：Feign 负责报修时校验业主，RabbitMQ 把报修事件同时发给 payment 和 notice 两条分支。
+
+P6 细节① 网关
+网关是两块：左边先按请求方法和 order 选路，更精确的路由优先匹配；右边再验 JWT 签名和角色，按路由放行管理员或居民；通过后把身份放进请求头，比如 X-Resident-Id。
+
+P7 细节② 报修 Controller 与 Service
+报修 Controller 只负责接参数、校验、调 Service、返回 201。Service 是业务大脑：先确认居民只能为本人报修，再做限流，每秒 5 个令牌，然后 Feign 校验业主存在，检查未完成工单不超过 2 张，最后补默认金额。
+
+P8 细节③ 落库与事件
+工单只写 repair_db 的 repair_tickets 表；落库后，在事务提交时把领域事件发到 Topic 交换机 repair.events，按 routingKey 同时路由到 payment 和 notice 两个队列，每个队列都配了死信队列。
+
+P9 细节④ 异步账单与通知
+两个消费者互不阻塞：payment 按工单号幂等，自动生成维修账单；notice 按 eventId 幂等，生成报修通知。任何一边异常，只走自己的死信，不影响主流程。
+
+P10 细节⑤ 缴费 Controller 与 Service
+缴费部分：居民只能缴自己的账单，否则 403；状态机只允许 UNPAID 变 PAID；账单表和缴费流水表在同一个事务里更新，然后发出缴费事件。
+
+P11 细节⑥ 到账通知
+notice 消费 payment.bill.paid，按 eventId 幂等写 payment_notifications；页面轮询看到到账通知，16 步闭环。
+
+P12 16 步总表
+这页是 16 步总表，老师可以拍照，也可以追问任意一步，都能指到类名和行号。
+
+P13 核心代码结构解析
+代码结构以 repair 为例，是标准四层：Controller 接请求，Service 编排业务，Repository 继承 JpaRepository 访库，Entity 用 @Table 映射表；支撑文件有 application.yaml、pom.xml、Dockerfile、compose.yaml，以及 client 里的 Feign 和 messaging 里的事件发布。
+
+P14 数据库与配置文件
+数据库连接写在 application.yaml 的 spring.datasource 里，容器里由 compose 的 DB_URL 环境变量覆盖；5 个库在本机映射 3311 到 3315，JPA 的 ddl-auto 会根据 Entity 自动建表。
+
+P15 Docker 实际操作
+下面是我自己独立操作 Docker 命令的真实终端截图。
+
+P16 Docker 实拍①
+docker compose ps 列出全部 16 个容器，业务服务和数据库都是 Up (healthy)。
+
+P17 Docker 实拍②
+我先停掉 payment-service，ps -a 显示 Exited (137)；再 start，ps 显示 Up (healthy)；最后 logs 能看到 Spring Boot 启动成功。
+
+P18 服务熔断与流量监控
+熔断配置是：最近 10 次调用、最少 5 次、失败率达到 50% 打开 10 秒、半开允许 3 次试探；404 不算故障；创建工单限流 5 次每秒。
+
+P19 熔断实拍① OPEN
+我先停掉 resident-service，连续发 6 次报修，全部返回 503，不是 500；探针显示 state 是 OPEN，失败率 80%，超过 50% 阈值，notPermittedCalls 是 2，说明熔断打开后直接快速失败，不再打下游。
+
+P20 熔断实拍② CLOSED
+再启动 resident-service，等它 healthy；连续 3 次查询成功，正好是半开允许的 3 次试探；再发一次报修返回 201，探针变成 CLOSED，failedCalls 是 0，说明下游恢复后熔断器自动闭合。
+
+P21 RabbitMQ 消息积压实验
+再来看 RabbitMQ 积压实验：先停消费者，再发消息。
+
+P22 MQ 积压实拍①
+停掉 notice-service，发报修返回 201；终端查队列，notice 队列 Ready 从 0 变成 1，而 payment 队列还是 0，说明另一条分支照常消费。
+
+P23 MQ 积压实拍②
+再启动 notice-service，等它 healthy 后队列 Ready 回到 0；查通知表，新增了刚才那条工单的通知，说明积压消息已经被消费落库。
+
+P24 MQ 管理台实拍①
+这是 RabbitMQ 管理台 15672 的真实页面：18 点 46 分 36 秒，notice.repair-ticket-created.queue 这一行 Ready 是 1，Unacked 0，Total 1，消息确实积压在队列里；payment 队列的 deliver 和 ack 是 0.20 每秒。
+
+P25 MQ 管理台实拍②
+18 点 46 分 56 秒恢复后，管理台 6 个队列 Ready 全部为 0，notice 队列的 deliver 和 ack 都是 0.20 每秒，说明消息被消费并确认。
+
+P26 结束
+以上就是我的汇报，谢谢老师，请老师提问。
+
+====================================
+二、速记（上车前/考前扫一眼）
+====================================
+
+【上台前 30 秒检查】
+1. docker compose ps：16 个容器，业务服务 / 数据库都是 Up (healthy)。
+2. 熔断探针 GET localhost:8092/internal/resilience → CLOSED，failedCalls 0。
+3. notice / payment / bill-paid 三个队列 Ready 都是 0。
+4. 提前打开控制台、Grafana、RabbitMQ 15672；PPT 从第 1 页开始。
+5. 现场再跑实验换空闲业主：residentId=1 / 3 / 5 都已有 2 张未完成工单，满配额。
+
+【项目家底】
+· 6 个业务服务：gateway、auth、resident、repair、payment、notice
+· 5 个独立 MySQL：resident_db 3311、repair_db 3312、notice_db 3313、auth_db 3314、payment_db 3315
+· 16 个容器 = 6 业务服务 + 5 MySQL + Nacos / RabbitMQ / Zipkin / Prometheus / Grafana
+· 浏览器只访问网关 localhost:8080；同步校验 OpenFeign，异步事件 RabbitMQ
+· 管理员账号 admin / admin123；登录返回 JWT，后续请求带 Authorization: Bearer Token
+
+【16 步主线速查】
+Step 0：管理员登录 POST /api/auth/login → auth-service 校验 BCrypt、签发 JWT。
+Step 1：浏览器 POST /api/repair-tickets（带 Bearer Token）。
+Step 2：网关选路 repair-create，order 0，lb://repair-service，放行管理员 + 居民。
+Step 3：JwtAuthFilter#filter(:61) 先验签，再校验 requiredRole，注入 X-Username / X-Roles / X-Resident-Id / X-Gateway-Sign。
+Step 4：RepairTicketController#create(:22) 接参数、@Valid 校验、返回 201。
+Step 5：RepairTicketService#create(:38) 业务编排：身份 → 限流 → Feign → 配额 → 金额 → 落库 → 发事件。
+Step 6：ResidentClient#ensureExists(:38) → OpenFeign 调 resident-service，外层包熔断器 residentService。
+Step 7：写 repair_db.repair_tickets，status=OPEN，默认 amount=50 元。
+Step 8：发事件到 Topic 交换机 repair.events，routingKey=repair.ticket.created。
+Step 9（并行分支 A）：payment 消费建账单 → payment_db.bills（UNPAID），按 repairTicketId 幂等。
+Step 10（并行分支 B）：notice 消费 → notice_db.ticket_notifications，按 eventId 幂等。
+Step 11：浏览器 POST /api/payments/bills/{id}/pay。
+Step 12：网关选路 payment-pay，order 0，管理员 + 居民都可进入。
+Step 13：PaymentController#pay(:27) 校验 method（WECHAT / ALIPAY / CASH）。
+Step 14：PaymentService#pay(:74) 同一事务：bills UNPAID→PAID + 插入 payment_records；居民缴他人账单 403，非 UNPAID 409。
+Step 15：发事件到 payment.events，routingKey=payment.bill.paid。
+Step 16：notice 消费 → notice_db.payment_notifications（按 eventId 幂等），到账通知生成。
+
+【网关与权限】
+· 先选路、后鉴权：左侧按 method + order 选路由，右侧 JwtAuthFilter 验签、校验 requiredRole、注入可信头。
+· order 0：repair-create、payment-pay —— 管理员 / 居民都可。
+· order 1：repair-admin-write、payment-admin-write —— 仅 ROLE_ADMIN（改状态、删除、手动建账单）。
+· order 10：repair-route / payment-route / notice-route —— 登录即可，读不限制角色。
+· 登录接口 permitAll 放行；无 Token / 验签失败 401；角色不满足 403。
+· 服务内 CurrentUser 再兜底：居民只能看 / 操作本人数据，越权 403；先删伪造头再注入可信身份。
+
+【限流与熔断（Resilience4j）】
+· 限流：创建工单每秒 5 个令牌，拿不到直接 429。
+· 熔断参数：COUNT_BASED 窗口 10 次、最少 5 次、失败率 ≥ 50% 打开 10 秒、半开允许 3 次试探。
+· 404 不计失败：ignoreExceptions(FeignException.NotFound)，业主不存在是正常业务结果。
+· 下游失败 / 超时 / 熔断打开统一 503，不返回 500。
+· 探针：GET http://localhost:8092/internal/resilience。
+· 实测 OPEN：停 resident-service，连发 6 次报修全部 503；state OPEN，失败率 80%，bufferedCalls 5，failedCalls 4，notPermittedCalls 2。
+· 实测恢复：start resident-service 等 healthy → 3 次查询成功（半开 3 次试探）→ 新建工单 HTTP 201（id=193、50.00 元、residentId=1）→ state CLOSED，failedCalls 0。
+· 监控：Prometheus 9090、Grafana 3000、Zipkin 9411；指标 resilience4j_circuitbreaker_state。
+
+【RabbitMQ 积压实验】
+· 拓扑：Topic 交换机 repair.events（routingKey repair.ticket.created）→ notice.repair-ticket-created.queue 与 payment.repair-ticket-created.queue；死信 repair.events.dlx → 各自 .dlq。
+· 缴费事件：payment.events / payment.bill.paid → notice.bill-paid.queue → notice.bill-paid.dlq。
+· 步骤：① stop notice-service ② 发报修 → HTTP 201 ③ 查队列 Ready=1（payment 队列仍 0）④ start notice-service 等 healthy ⑤ Ready 回 0 + 通知落库。
+· 终端实测：工单 id=194、residentId=3「MQ积压演示」；notice 队列 Ready 0→1→0；通知表新增 id=23。
+· 管理台实测：localhost:15672，18:46:36 notice 队列 Ready 1 / Unacked 0 / Total 1；18:46:56 全部 6 个队列 Ready 0，notice 队列 deliver/ack 0.20/s（工单 id=195，通知 id=24）。
+· 死信：消费抛 AmqpRejectAndDontRequeueException，消息不回原队列，进 DLQ 避免死循环。
+
+【Docker 常用命令与实测】
+· docker compose ps：查看容器状态（16 个，业务服务 Up healthy）。
+· docker compose stop / start 服务名：停 / 启指定服务。
+· docker compose logs --tail 8 服务名：看启动日志（-f 跟踪，Ctrl+C 只退日志）。
+· docker compose restart 服务名：重启；改代码后 build + up -d --force-recreate。
+· docker compose down：停并移除容器，不要加 -v（会删数据库卷）。
+· 实测：stop payment-service → ps -a 显示 Exited (137) → start → Up (healthy) → logs 看到 Spring Boot 启动成功。
+
+【代码结构、数据库、消息一致性】
+· 四层：Controller 接请求 → Service 业务编排（@Transactional）→ Repository 继承 JpaRepository → Entity 用 @Entity / @Table 映射；client/ 放 Feign，messaging/ 放事件发布与监听。
+· 数据表：repair_tickets、bills、payment_records、ticket_notifications、payment_notifications。
+· 连接配置：application.yaml 的 spring.datasource；容器里由 compose 注入 DB_URL / DB_USER / DB_PASSWORD；JPA ddl-auto: update。
+· 幂等：账单按 repairTicketId（唯一约束兜底）；通知按 event_id 唯一约束去重。
+· 双表事务：bills 是应收，payment_records 是实收凭证；已支付账单禁止删除，保证可追溯。
+· 最终一致：报修 201 返回时账单 / 通知可能还没落库；控制台轮询 GET /api/payments/bills?repairTicketId=… 与 GET /api/notifications。
+
+====================================
+三、可能被问到（14 题）
+====================================
+
+1. 为什么 repair 不直接查 resident 的库，而要用 Feign？
+每个服务有独立数据库、独立部署，不允许跨库直连。repair-service 通过 OpenFeign + Nacos 服务发现调 resident-service 的同步接口校验业主存在；外层包熔断器，下游故障返回 503，业主不存在 404 不算熔断失败。
+
+2. payment 也调 Feign 吗？
+有。payment-service 也有自己的 ResidentFeignClient，用在手动建账单、汇总、按业主筛选这些场景；但“报修 → 自动生成维修账单”这条主线不调 Feign，而是消费 RabbitMQ 的报修事件。
+
+3. 网关里 order 是干什么的？为什么不会抢路由？
+网关先按 method + path 匹配候选路由，再按 order 升序优先，数字越小越优先匹配。更精确的写操作 / 创建操作设成 order 0 或 1，通用读路由设成 order 10，所以不会抢在前面；选好路由后再进 JwtAuthFilter，按该路由的 requiredRole 验权。
+
+4. 居民登录后为什么看不到别人的数据？
+登录返回的 JWT 带角色和 residentId；网关验签后注入 X-Resident-Id 等可信头；服务内 CurrentUser 解析身份。居民只能为本人报修、只能看本人账单 / 通知，越权直接 403；列表查询也强制按本人 residentId 过滤。
+
+5. 为什么熔断时返回 503 而不是 500？
+ResidentClient 把 Feign 调用失败、超时、熔断打开（CallNotPermittedException）统一映射成 ServiceUnavailableException，全局异常处理返回 503，表示下游暂时不可用，不是本服务代码 bug。
+
+6. 为什么 404 不计入失败率？
+业主不存在属于正常业务结果（资源不存在），不是下游故障。配置里用 ignoreExceptions(FeignException.NotFound.class) 忽略 404，避免正常业务查询把熔断器误打开。
+
+7. 熔断和限流具体参数是多少？
+熔断：COUNT_BASED 滑动窗口 10 次、最少 5 次调用、失败率 ≥50% 打开、打开持续 10 秒、半开允许 3 次试探。限流：创建工单每秒 5 个令牌，超出返回 429。实测停掉 resident-service 后失败率 80%、state OPEN、notPermittedCalls 2。
+
+8. 消息会不会丢？重复投递怎么办？
+生产端和消费端都声明持久化队列与 Topic 交换机，消费者没启动时消息先积压在队列里；消费失败抛 AmqpRejectAndDontRequeueException，经 DLX 进死信队列。重复投递由幂等兜底：账单按 repairTicketId，通知按 event_id 唯一约束。
+
+9. 为什么缴费要分 bills 和 payment_records 两张表？
+bills 记录“应收”和状态（UNPAID / PAID），payment_records 记录“实收凭证”（支付方式、交易号）。两张表在同一个 @Transactional 事务里更新，保证状态和流水一致；已支付账单禁止删除，保留可追溯性。
+
+10. 报修返回 201 后，账单和通知还没生成怎么办？
+这是异步的最终一致：两个消费者并行消费，谁先完成不确定。控制台轮询 GET /api/payments/bills?repairTicketId=… 和 GET /api/notifications，出现后页面自动补齐，不影响报修接口本身。
+
+11. 如果想把 repair-service 或 resident-service 开两个实例？
+resident-service 没有映射宿主机端口，直接 docker compose up -d --scale resident-service=2 即可，Nacos 会注册多个实例，Feign + Spring Cloud LoadBalancer 轮询。repair-service 目前映射了 8092:8082，多实例要么去掉固定宿主机端口，要么错开端口，再靠 Nacos 发现与负载均衡。
+
+12. auth-service 在 16 步里体现在哪？
+在 Step 0 登录前置：网关对 POST /api/auth/login 配置 permitAll 放行到 auth-service，服务校验 BCrypt 密码后签发 JWT；之后 Step 1–16 的每个请求都带 Authorization: Bearer Token，由网关 JwtAuthFilter 验签。
+
+13. 死信队列是干什么的？
+消费过程中抛异常时，消息会被拒绝且不回原队列（AmqpRejectAndDontRequeueException），通过 dead-letter exchange 转到对应 .dlq 队列，避免坏消息无限重试把消费者堵死，也方便排查。
+
+14. Token / JWT 是什么？
+登录成功后服务端签发的 JSON Web Token，里面携带用户名、角色、residentId 等 claim，并用密钥签名防篡改。后续请求放在 Authorization: Bearer 头里，网关验签并校验角色，服务内再由 CurrentUser 取身份。

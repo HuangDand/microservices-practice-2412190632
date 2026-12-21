@@ -48,4 +48,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0        # 演示环境全量采样
+    export:
+      zipkin:
+        endpoint: http://zipkin:9411/api/v2/spans

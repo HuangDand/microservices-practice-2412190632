@@ -61,17 +61,21 @@ public class AuthService {
         Instant now = Instant.now();
         Instant exp = now.plusSeconds(expirationMinutes * 60);
         List<String> roles = user.roleList();
+        Long residentId = user.getResidentId();
 
-        String token = Jwts.builder()
+        var builder = Jwts.builder()
                 .subject(username)
                 .claim("roles", roles)
                 .issuer(issuer)
                 .issuedAt(java.util.Date.from(now))
-                .expiration(java.util.Date.from(exp))
-                .signWith(signKey)
-                .compact();
+                .expiration(java.util.Date.from(exp));
+        // 居民账号把绑定的业主 ID 带进 Token，网关注入 X-Resident-Id，下游据此做数据隔离
+        if (residentId != null) {
+            builder.claim("residentId", residentId);
+        }
+        String token = builder.signWith(signKey).compact();
 
-        return new LoginResult(token, "Bearer", username, roles, exp);
+        return new LoginResult(token, "Bearer", username, roles, residentId, exp);
     }
 
     /** 和 Gateway 共用的密钥解码逻辑。 */
@@ -86,5 +90,5 @@ public class AuthService {
     }
 
     public record LoginResult(String token, String tokenType, String username,
-                              List<String> roles, Instant expiresAt) {}
+                              List<String> roles, Long residentId, Instant expiresAt) {}
 }

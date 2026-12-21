@@ -1,0 +1,13 @@
+# 大盘自动加载：把 /var/lib/grafana/dashboards 下的 JSON 挂到「微服务答辩」目录
+apiVersion: 1
+
+providers:
+  - name: resident-services
+    orgId: 1
+    folder: 微服务答辩
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards

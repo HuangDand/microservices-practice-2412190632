@@ -1,0 +1,53 @@
+# Prometheus 抓取配置：从各微服务的 /actuator/prometheus 拉取指标
+# 容器内通过 Compose 服务名 + 内部端口访问（与宿主机端口映射无关）
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: gateway-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["gateway-service:8080"]
+        labels:
+          application: gateway-service
+
+  - job_name: resident-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["resident-service:8081"]
+        labels:
+          application: resident-service
+
+  - job_name: repair-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["repair-service:8082"]
+        labels:
+          application: repair-service
+
+  - job_name: notice-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["notice-service:8083"]
+        labels:
+          application: notice-service
+
+  - job_name: auth-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["auth-service:8084"]
+        labels:
+          application: auth-service
+
+  - job_name: payment-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["payment-service:8085"]
+        labels:
+          application: payment-service
+
+  # Prometheus 自身指标，便于确认抓取链路正常
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

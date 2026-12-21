@@ -1,0 +1,57 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: payment-service
+  # 从 Nacos 读取 payment-service-${APP_ENV}.yaml；optional 保证 Nacos 不可用时仍能启动
+  config:
+    import: "optional:nacos:payment-service-${APP_ENV:dev}.yaml?group=${NACOS_GROUP:PERSONAL_GROUP}&refreshEnabled=true"
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+      config:
+        server-addr: ${NACOS_SERVER_ADDR:localhost:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        group: ${NACOS_GROUP:PERSONAL_GROUP}
+        file-extension: yaml
+        refresh-enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3315/payment_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
+    username: ${DB_USER:payment_user}
+    password: ${DB_PASSWORD:payment-pass-123}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  # 缴费事件发布：payment-service → RabbitMQ（交换机 payment.events）
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:resident}
+    password: ${RABBITMQ_PASSWORD:resident-mq-pass-123}
+
+# Feign 超时、日志级别、业务参数已迁移到 Nacos：payment-service-${APP_ENV}.yaml
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,env,refresh,prometheus,metrics
+  metrics:
+    tags:
+      # 让 Prometheus 抓到的每条指标都带 application 标签，Grafana 按服务筛选
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0        # 演示环境全量采样；生产按需下调
+    export:
+      zipkin:
+        endpoint: http://zipkin:9411/api/v2/spans

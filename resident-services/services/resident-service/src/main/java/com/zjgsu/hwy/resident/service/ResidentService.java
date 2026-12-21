@@ -1,4 +1,6 @@
 package com.zjgsu.hwy.resident.service;
+import com.zjgsu.hwy.common.CurrentUser;
+import com.zjgsu.hwy.common.ForbiddenException;
 import com.zjgsu.hwy.common.ResourceNotFoundException;
 import com.zjgsu.hwy.resident.dto.CreateResidentRequest;
 import com.zjgsu.hwy.resident.dto.UpdateResidentRequest;
@@ -16,15 +18,25 @@ public class ResidentService {
   if(residents.existsByPhone(phone)) throw new IllegalArgumentException("该手机号已登记");
   return residents.save(new Resident(r.fullName().trim(),phone,r.building().trim(),r.unitNumber().trim()));
  }
- @Transactional(readOnly=true) public List<Resident> list(String keyword){
+ @Transactional(readOnly=true) public List<Resident> list(String keyword,CurrentUser user){
+  if(user.residentOnly()){
+   // 居民只能看到自己的基本信息
+   Long own=user.requireResidentId();
+   return residents.findById(own).map(r -> List.of(r)).orElseGet(() -> List.of());
+  }
   if(keyword==null||keyword.isBlank()) return residents.findAll();
   return residents.search(keyword.trim());
  }
- @Transactional(readOnly=true) public Resident get(Long id){
+ @Transactional(readOnly=true) public Resident get(Long id,CurrentUser user){
+  if(user.residentOnly()&&!id.equals(user.requireResidentId()))
+   throw new ForbiddenException("只能查看本人的业主信息");
+  return findOrThrow(id);
+ }
+ private Resident findOrThrow(Long id){
   return residents.findById(id).orElseThrow(()->new ResourceNotFoundException("业主不存在: "+id));
  }
  @Transactional public Resident update(Long id,UpdateResidentRequest r){
-  Resident resident=get(id);
+  Resident resident=findOrThrow(id);
   String phone=r.phone()!=null?r.phone().trim():resident.getPhone();
   if(!phone.equals(resident.getPhone())&&residents.existsByPhoneAndIdNot(phone,id))
    throw new IllegalArgumentException("该手机号已登记");
@@ -36,6 +48,6 @@ public class ResidentService {
   return residents.save(resident);
  }
  @Transactional public void delete(Long id){
-  residents.delete(get(id));
+  residents.delete(findOrThrow(id));
  }
 }

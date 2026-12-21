@@ -8,4 +8,6 @@ public interface TicketNotificationRepository extends JpaRepository<TicketNotifi
     boolean existsByEventId(String eventId);
 
     List<TicketNotification> findAllByOrderByReceivedAtDesc();
+
+    List<TicketNotification> findByResidentIdOrderByReceivedAtDesc(Long residentId);
 }

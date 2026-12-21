@@ -1,5 +1,6 @@
 package com.zjgsu.hwy.notice.notification.service;
 
+import com.zjgsu.hwy.common.CurrentUser;
 import com.zjgsu.hwy.notice.event.RepairTicketCreatedEvent;
 import com.zjgsu.hwy.notice.notification.model.TicketNotification;
 import com.zjgsu.hwy.notice.notification.repository.TicketNotificationRepository;
@@ -30,7 +31,10 @@ public class TicketNotificationService {
     }
 
     @Transactional(readOnly = true)
-    public List<TicketNotification> list() {
+    public List<TicketNotification> list(CurrentUser user) {
+        if (user.residentOnly()) {
+            return notifications.findByResidentIdOrderByReceivedAtDesc(user.requireResidentId());
+        }
         return notifications.findAllByOrderByReceivedAtDesc();
     }
 }

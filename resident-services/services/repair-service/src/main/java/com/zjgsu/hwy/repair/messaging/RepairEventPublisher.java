@@ -31,6 +31,7 @@ public class RepairEventPublisher {
                 ticket.getResidentId(),
                 ticket.getTitle(),
                 ticket.getLocation(),
+                ticket.getAmount(),
                 ticket.getStatus().name(),
                 Instant.now().toString());
         try {

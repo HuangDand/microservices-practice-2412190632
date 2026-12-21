@@ -57,6 +57,56 @@ services:
       retries: 24
       start_period: 30s
 
+  # ---------- 链路追踪：Zipkin ----------
+  # 各服务把 span 上报到 http://zipkin:9411/api/v2/spans，UI 在 http://localhost:9411
+  zipkin:
+    image: openzipkin/zipkin:3.4
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      STORAGE_TYPE: mem          # 演示用内存存储，重启即清空
+    ports:
+      - "9411:9411"          # 追踪 UI + 上报接口
+    networks:
+      - community-net
+
+  # ---------- 指标采集：Prometheus ----------
+  # 每 10s 抓取各服务 /actuator/prometheus，UI 在 http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=6h
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - community-net
+
+  # ---------- 可视化：Grafana ----------
+  # 账号 admin/admin，数据源与大盘通过 provisioning 自动装配，UI 在 http://localhost:3000
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    networks:
+      - community-net
+    depends_on:
+      - prometheus
+
   # ---------- 业主服务数据库 ----------
   resident-db:
     image: mysql:8.4.11
@@ -126,6 +176,32 @@ services:
       - "3313:3306"          # 仅宿主机调试用
     volumes:
       - notice-db-data:/var/lib/mysql
+    networks:
+      - community-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysql --protocol=tcp -h 127.0.0.1 -u$${MYSQL_USER} --password=$${MYSQL_PASSWORD} -D $${MYSQL_DATABASE} -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # ---------- 缴费服务数据库 ----------
+  payment-db:
+    image: mysql:8.4.11
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: payment_db
+      MYSQL_USER: payment_user
+      MYSQL_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment-pass-123}
+      MYSQL_ROOT_PASSWORD: ${PAYMENT_DB_ROOT_PASSWORD:-payment-root-123}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3315:3306"          # 仅宿主机调试用
+    volumes:
+      - payment-db-data:/var/lib/mysql
     networks:
       - community-net
     healthcheck:
@@ -242,6 +318,43 @@ services:
       retries: 24
       start_period: 40s
 
+  # ---------- 缴费服务（通过 Nacos 服务名发现业主服务，并发布缴费事件到 RabbitMQ） ----------
+  payment-service:
+    build: ./services/payment-service
+    restart: unless-stopped
+    ports:
+      - "8095:8085"          # 仅宿主机调试用（含 /internal/resilience 探针）
+    environment:
+      SERVER_PORT: 8085
+      SPRING_APPLICATION_NAME: payment-service
+      APP_ENV: ${APP_ENV:-dev}
+      NACOS_SERVER_ADDR: nacos:8848
+      NACOS_USERNAME: ${NACOS_USERNAME:-nacos}
+      NACOS_PASSWORD: ${NACOS_PASSWORD:?请在 .env 中设置 NACOS_PASSWORD}
+      NACOS_GROUP: PERSONAL_GROUP
+      DB_URL: jdbc:mysql://payment-db:3306/payment_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      DB_USER: payment_user
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment-pass-123}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-resident}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-resident-mq-pass-123}
+    depends_on:
+      payment-db:
+        condition: service_healthy
+      nacos:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - community-net
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8085 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 40s
+
   # ---------- 认证服务数据库 ----------
   auth-db:
     image: mysql:8.4.11
@@ -339,4 +452,7 @@ volumes:
   resident-db-data:
   repair-db-data:
   notice-db-data:
+  payment-db-data:
   auth-db-data:
+  prometheus-data:
+  grafana-data:

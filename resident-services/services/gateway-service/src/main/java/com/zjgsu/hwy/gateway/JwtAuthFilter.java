@@ -24,6 +24,7 @@ import javax.crypto.Mac;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 
@@ -44,6 +45,8 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 
     /** 网关注入的签名头，下游可验证请求来自网关。 */
     public static final String HEADER_GATEWAY_SIGN = "X-Gateway-Sign";
+    /** 居民账号绑定的业主 ID，下游据此做个人数据过滤。 */
+    public static final String HEADER_RESIDENT_ID = "X-Resident-Id";
 
     @Value("${auth.jwt.secret}")
     private String jwtSecret;
@@ -83,12 +86,14 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             return writeError(exchange, HttpStatus.UNAUTHORIZED, "Unauthorized: invalid token");
         }
 
-        // 4) 角色校验
+        // 4) 角色校验（requiredRole 支持逗号分隔多个角色，命中任意一个即可）
         if (route != null && route.getMetadata().get("requiredRole") != null) {
             String requiredRole = route.getMetadata().get("requiredRole").toString();
             @SuppressWarnings("unchecked")
             List<String> userRoles = claims.get("roles", List.class);
-            if (userRoles == null || !userRoles.contains(requiredRole)) {
+            boolean allowed = userRoles != null && Arrays.stream(requiredRole.split(","))
+                    .map(String::trim).filter(s -> !s.isEmpty()).anyMatch(userRoles::contains);
+            if (!allowed) {
                 log.info("[Auth] 越权拒绝: path={} roles={} required={}",
                         request.getURI().getPath(), userRoles, requiredRole);
                 return writeError(exchange, HttpStatus.FORBIDDEN,
@@ -100,16 +105,23 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         String username = claims.getSubject();
         @SuppressWarnings("unchecked")
         List<String> roles = claims.get("roles", List.class);
-        ServerHttpRequest mutated = request.mutate()
+        Object residentClaim = claims.get("residentId");
+        String residentId = residentClaim instanceof Number n ? String.valueOf(n.longValue())
+                : (residentClaim == null ? null : residentClaim.toString());
+        ServerHttpRequest.Builder builder = request.mutate()
                 .headers(h -> {
                     h.remove("X-Username");
                     h.remove("X-Roles");
+                    h.remove(HEADER_RESIDENT_ID);
                     h.remove(HEADER_GATEWAY_SIGN);
                 })
                 .header("X-Username", username)
                 .header("X-Roles", roles == null ? "" : String.join(",", roles))
-                .header(HEADER_GATEWAY_SIGN, computeGatewaySign(jwtSecret, username))
-                .build();
+                .header(HEADER_GATEWAY_SIGN, computeGatewaySign(jwtSecret, username));
+        if (residentId != null && !residentId.isBlank()) {
+            builder.header(HEADER_RESIDENT_ID, residentId);
+        }
+        ServerHttpRequest mutated = builder.build();
 
         return chain.filter(exchange.mutate().request(mutated).build());
     }

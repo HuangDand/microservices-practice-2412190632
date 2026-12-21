@@ -41,13 +41,23 @@ spring:
               predicates:
                 - Path=/api/notifications/**
 
-            # === 报修：写操作需管理员（order 更小，优先匹配） ===
-            - id: repair-admin-write
+            # === 报修：创建工单管理员/居民都可（order 最小，优先匹配） ===
+            - id: repair-create
               uri: lb://repair-service
               order: 0
               predicates:
+                - Path=/api/repair-tickets
+                - Method=POST
+              metadata:
+                requiredRole: ROLE_ADMIN,ROLE_RESIDENT
+
+            # === 报修：改状态、修改、删除仍需管理员 ===
+            - id: repair-admin-write
+              uri: lb://repair-service
+              order: 1
+              predicates:
                 - Path=/api/repair-tickets/**
-                - Method=POST,PATCH,DELETE
+                - Method=PATCH,DELETE
               metadata:
                 requiredRole: ROLE_ADMIN
 
@@ -89,6 +99,32 @@ spring:
               predicates:
                 - Path=/api/notices/**
 
+            # === 缴费：账单缴费管理员/居民都可（order 最小，先于写路由匹配） ===
+            - id: payment-pay
+              uri: lb://payment-service
+              order: 0
+              predicates:
+                - Path=/api/payments/bills/*/pay
+                - Method=POST
+              metadata:
+                requiredRole: ROLE_ADMIN,ROLE_RESIDENT
+
+            # === 缴费：其余写操作（生成账单/删除）需管理员 ===
+            - id: payment-admin-write
+              uri: lb://payment-service
+              order: 1
+              predicates:
+                - Path=/api/payments/**
+                - Method=POST,PATCH,DELETE
+              metadata:
+                requiredRole: ROLE_ADMIN
+
+            - id: payment-route
+              uri: lb://payment-service
+              order: 10
+              predicates:
+                - Path=/api/payments/**
+
   main:
     web-application-type: reactive
 
@@ -106,7 +142,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway
+        include: health,info,gateway,prometheus,metrics
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0        # 演示环境全量采样
+    export:
+      zipkin:
+        endpoint: http://zipkin:9411/api/v2/spans
   endpoint:
     gateway:
       enabled: true

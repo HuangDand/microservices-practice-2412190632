@@ -44,4 +44,14 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,env,refresh
+        include: health,info,env,refresh,prometheus,metrics
+  metrics:
+    tags:
+      # 让 Prometheus 抓到的每条指标都带 application 标签，Grafana 按服务筛选
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0        # 演示环境全量采样；生产按需下调
+    export:
+      zipkin:
+        endpoint: http://zipkin:9411/api/v2/spans

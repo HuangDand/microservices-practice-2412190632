@@ -1,0 +1,421 @@
+微服务验收 · 现场演示命令清单（PowerShell 5.1）
+适用项目：resident-services（16 个容器，报修 → 自动账单 → 缴费 → 到账通知）
+
+==================================================
+最简用法（推荐，不用手敲长命令）
+==================================================
+在项目根目录打开 PowerShell（Trae 终端），直接运行 .ps1 脚本即可：
+
+  .\scripts\熔断.ps1          → 熔断实验（自动挑空闲业主，不用改 residentId）
+  .\scripts\MQ积压.ps1        → MQ 积压实验（自动挑空闲业主；队列 Ready=1 时会暂停，等你刷新管理台后按回车）
+  .\scripts\Docker管理.ps1    → Docker 容器总览 + 停/启 payment-service + 日志
+  .\scripts\健康检查.ps1      → 16 容器状态 / 熔断探针 / 队列 / 还有余量的业主
+  .\scripts\演示.ps1          → 菜单：1 Docker管理 / 2 熔断 / 3 MQ积压实验 / 4 健康检查
+
+说明：
+- 这些都是普通 PowerShell 脚本，直接运行即可；如果终端执行策略拦截，先执行一次：
+  Set-ExecutionPolicy -Scope Process Bypass
+- 各快捷脚本只是调用 scripts\demo.ps1（例如 熔断.ps1 = demo.ps1 fuse），逻辑都在 demo.ps1 里。
+- demo.ps1 会自动切回仓库根目录，并把每条真实执行的命令打印出来（PS ...> ...）再真正执行，输出都是实时的真实结果，不是伪造文本。
+- 老师若问脚本怎么实现：直接打开 scripts\demo.ps1 展示；它内部调用的仍是 docker compose / RabbitMQ / MySQL / HTTP 接口。
+- 下面的【Part 0 ~ Part 4】原始命令保留，供你想手动敲或现场被抽问时使用。
+
+使用说明（原始命令版）：
+1. 先把【Part 0 录制前准备】整段复制进 PowerShell 执行（不录屏），把浏览器标签页打开。
+2. 再开始录屏（Win+G 或 OBS），按【Part 1 Docker 管理】→【Part 2 熔断实验】→【Part 3 MQ 积压实验】依次复制执行。
+3. Call / Status 只是把 Invoke-WebRequest 包了一层，用来打印 HTTP 状态码和 UTF-8 响应体，没有任何隐藏逻辑。
+4. 老师现场抽问时用【Part B】里的命令；所有命令都是原始 docker compose / API / mysql / rabbitmqctl 操作。
+
+
+==================================================
+Part 0 录制前准备（先执行，不录屏）
+==================================================
+
+# 0.1 终端 UTF-8，中文 JSON 与数据库中文正常显示
+chcp 65001 > $null
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+# 0.2 管理员登录，保存 Token
+$base  = 'http://localhost:8080'
+$login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"admin","password":"admin123"}'
+$token = $login.token
+
+# 0.3 两个小助手函数（只做请求 + 打印结果）
+function Call($method, $url, $tok = $null, $body = $null) {
+  $headers = @{}
+  if ($tok) { $headers['Authorization'] = "Bearer $tok" }
+  try {
+    if ($body) { $r = Invoke-WebRequest -Method $method -Uri $url -Headers $headers -ContentType 'application/json' -Body $body -UseBasicParsing }
+    else       { $r = Invoke-WebRequest -Method $method -Uri $url -Headers $headers -UseBasicParsing }
+    Write-Host "HTTP $([int]$r.StatusCode)" -ForegroundColor Green
+    if ($r.Content) {
+      $txt = [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+      if ($txt.Length -gt 420) { $txt = $txt.Substring(0, 420) + ' ...' }
+      Write-Host $txt
+    }
+  } catch {
+    $resp = $_.Exception.Response
+    if ($resp) { Write-Host "HTTP $([int]$resp.StatusCode) $($resp.StatusDescription)" -ForegroundColor Red }
+    else       { Write-Host "ERR $($_.Exception.Message)" -ForegroundColor Red }
+  }
+}
+
+function Status($method, $url, $tok = $null, $body = $null) {
+  $headers = @{}
+  if ($tok) { $headers['Authorization'] = "Bearer $tok" }
+  try {
+    if ($body) { $r = Invoke-WebRequest -Method $method -Uri $url -Headers $headers -ContentType 'application/json' -Body $body -UseBasicParsing }
+    else       { $r = Invoke-WebRequest -Method $method -Uri $url -Headers $headers -UseBasicParsing }
+    "HTTP $([int]$r.StatusCode)"
+  } catch {
+    $resp = $_.Exception.Response
+    if ($resp) { "HTTP $([int]$resp.StatusCode) $($resp.StatusDescription)" }
+    else       { "ERR $($_.Exception.Message)" }
+  }
+}
+
+# 0.4 确认初始状态（应全部正常）
+docker compose ps --format "table {{.Name}}\t{{.Status}}"
+Invoke-RestMethod http://localhost:8092/internal/resilience | ConvertTo-Json -Depth 5
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged | Select-String 'repair-ticket-created|bill-paid'
+
+# 0.5 查询各业主未完成工单数（挑空闲业主用；当前 10 只有 1 张，12 有 0 张）
+docker compose exec repair-db mysql --default-character-set=utf8mb4 -urepair_user -prepair-pass-123 repair_db -e "SELECT resident_id, COUNT(*) AS open_cnt FROM repair_tickets WHERE status IN ('OPEN','IN_PROGRESS') GROUP BY resident_id ORDER BY open_cnt;"
+
+# 0.6 浏览器提前打开的页面：
+#   PPT 本地文件（第 1 页）
+#   控制台 file:///C:/Users/1/OneDrive/Desktop/微服务/resident-services/docs/final/console.html
+#   RabbitMQ 管理台 http://localhost:15672
+#   Grafana http://localhost:3000
+#   Prometheus http://localhost:9090
+#   Zipkin http://localhost:9411
+#   Nacos 控制台 http://localhost:18081
+# 0.7 清屏后开始录屏：Clear-Host
+# 注意：Clear-Host 不会清掉已定义的函数和变量，可以放心清屏
+
+
+==================================================
+Part 1 录屏：Docker 管理（约 25 秒）
+==================================================
+
+# 1.1 16 个容器总览（业务服务 / 数据库应为 Up ... healthy）
+docker compose ps --format "table {{.Name}}\t{{.Status}}"
+
+# 1.2 停掉 payment-service，看退出状态 Exited (137)
+docker compose stop payment-service
+docker compose ps -a payment-service
+
+# 1.3 启动 payment-service，等待 healthy
+docker compose start payment-service
+for ($i = 0; $i -lt 40; $i++) {
+  $st = docker compose ps --format '{{.Status}}' payment-service
+  if ($st -match 'healthy') { break }
+  Start-Sleep -Seconds 2
+}
+docker compose ps payment-service
+
+# 1.4 看启动日志（看到 Spring Boot / Started 即可）
+docker compose logs --tail 8 payment-service
+
+
+==================================================
+Part 2 录屏：熔断实验（约 60~80 秒）
+==================================================
+
+# 用 residentId=10（当前只有 1 张未完成工单，上限 2，可再建 1 张）
+# 如果之前已经录过一次，换一个只有 1 张未完成工单的业主：6 / 7 / 26 / 27 / 36 / 37 / 43 / 44
+$rid = 10
+$bodyFail = '{"residentId":' + $rid + ',"title":"熔断录屏演示","description":"停下游后连续请求","location":"1-301"}'
+
+# 2.1 初始探针应为 CLOSED
+Invoke-RestMethod http://localhost:8092/internal/resilience | ConvertTo-Json -Depth 5
+
+# 2.2 停掉 resident-service（下游）
+docker compose stop resident-service
+docker compose ps -a resident-service
+
+# 2.3 连续 6 次创建报修（每次间隔 1 秒，避开 5 次/秒限流）→ 全部 HTTP 503
+1..6 | ForEach-Object {
+  Call 'POST' "$base/api/repair-tickets" $token $bodyFail
+  Start-Sleep -Seconds 1
+}
+
+# 2.4 看熔断探针 → state=OPEN、failureRatePercent=80.0、notPermittedCalls>=2
+Invoke-RestMethod http://localhost:8092/internal/resilience | ConvertTo-Json -Depth 5
+
+# 2.5 恢复 resident-service，等 healthy 后再等 6 秒（Nacos 注册 + 打开期 10 秒）
+docker compose start resident-service
+for ($i = 0; $i -lt 40; $i++) {
+  $st = docker compose ps --format '{{.Status}}' resident-service
+  if ($st -match 'healthy') { break }
+  Start-Sleep -Seconds 2
+}
+Start-Sleep -Seconds 6
+docker compose ps resident-service
+
+# 2.6 半开 3 次试探：连续 3 次查询成功（HTTP 200，只打印状态码）
+1..3 | ForEach-Object {
+  Status 'GET' "$base/api/repair-tickets?residentId=$rid" $token
+  Start-Sleep -Milliseconds 700
+}
+
+# 2.7 再创建一张工单 → HTTP 201（id、status=OPEN、amount=50.00）
+$bodyOk = '{"residentId":' + $rid + ',"title":"熔断恢复-成功","description":"恢复后创建成功","location":"1-301"}'
+Call 'POST' "$base/api/repair-tickets" $token $bodyOk
+
+# 2.8 探针 → state=CLOSED、failedCalls=0
+Invoke-RestMethod http://localhost:8092/internal/resilience | ConvertTo-Json -Depth 5
+
+
+==================================================
+Part 3 录屏：RabbitMQ 消息积压实验（约 60 秒）
+==================================================
+
+# 用另一个空闲业主 residentId=12（当前 0 张未完成工单）
+# 如果已经用过，换 6 / 7 / 26 / 27 / 36 / 37 / 43 / 44 中任意一个
+$rid2 = 12
+$bodyMq = '{"residentId":' + $rid2 + ',"title":"MQ积压录屏演示","description":"先停消费者再发消息","location":"2-201"}'
+
+# 3.1 初始队列（Ready 应为 0）
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged | Select-String 'repair-ticket-created|bill-paid'
+
+# 3.2 停掉消费者 notice-service
+docker compose stop notice-service
+docker compose ps -a notice-service
+
+# 3.3 发一条报修 → HTTP 201
+Call 'POST' "$base/api/repair-tickets" $token $bodyMq
+
+# 3.4 再查队列 → notice.repair-ticket-created.queue Ready=1，payment 队列仍是 0
+Start-Sleep -Seconds 2
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged | Select-String 'repair-ticket-created|bill-paid'
+
+# 3.5 此时切到浏览器刷新 http://localhost:15672 → Queues and Streams
+#     找到 notice.repair-ticket-created.queue，Ready=1、Unacked=0、Total=1
+#     同时 payment.repair-ticket-created.queue 的 Deliver/Ack 有速率（说明另一条分支照常消费）
+
+# 3.6 启动消费者 notice-service，等 healthy 后再等 3 秒
+docker compose start notice-service
+for ($i = 0; $i -lt 40; $i++) {
+  $st = docker compose ps --format '{{.Status}}' notice-service
+  if ($st -match 'healthy') { break }
+  Start-Sleep -Seconds 2
+}
+Start-Sleep -Seconds 3
+docker compose ps notice-service
+
+# 3.7 再查队列 → 全部 Ready=0
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged | Select-String 'repair-ticket-created|bill-paid'
+
+# 3.8 看通知落库（最新 3 条，应出现刚才的「MQ积压录屏演示」）
+docker compose exec notice-db mysql --default-character-set=utf8mb4 -unotice_user -pnotice-pass-123 notice_db -e "SELECT id,ticket_id,resident_id,title,status,received_at FROM ticket_notifications ORDER BY id DESC LIMIT 3;"
+
+# 3.9 切回管理台刷新 → 6 个队列 Ready 全部 0；notice 队列 Deliver/Ack 有速率
+
+
+==================================================
+Part 4 录屏收尾（可选：数据库对账）
+==================================================
+
+# 报修工单
+docker compose exec repair-db mysql --default-character-set=utf8mb4 -urepair_user -prepair-pass-123 repair_db -e "SELECT id,title,status,resident_id,amount FROM repair_tickets ORDER BY id DESC LIMIT 4;"
+
+# 账单与缴费流水
+docker compose exec payment-db mysql --default-character-set=utf8mb4 -upayment_user -ppayment-pass-123 payment_db -e "SELECT id,repair_ticket_id,resident_id,title,amount,status FROM bills ORDER BY id DESC LIMIT 4; SELECT id,bill_id,resident_id,amount,method,transaction_no FROM payment_records ORDER BY id DESC LIMIT 4;"
+
+# 通知
+docker compose exec notice-db mysql --default-character-set=utf8mb4 -unotice_user -pnotice-pass-123 notice_db -e "SELECT id,ticket_id,resident_id,title,status FROM ticket_notifications ORDER BY id DESC LIMIT 4; SELECT id,bill_id,resident_id,title,method,amount FROM payment_notifications ORDER BY id DESC LIMIT 4;"
+
+# 停止录屏（Win+G 或 OBS 停止），检查文件是否保存成功。
+
+
+==================================================
+录制数据说明（重要）
+==================================================
+
+1. 录完一次后：
+   - residentId=10 会有 2 张未完成工单（满配额，不能再建）
+   - residentId=12 会有 1 张未完成工单（还能再建 1 张）
+2. 如果要重录熔断实验：把 $rid 换成 6 / 7 / 26 / 27 / 36 / 37 / 43 / 44（各只有 1 张，可再建 1 张）。
+3. 如果要重录 MQ 实验：换另一个 1 张的业主，或用 12（还能建 1 张）。
+4. 老师现场抽问要演示报修时：先用 0.5 的 SQL 查一下哪些业主 open_cnt < 2，选一个空闲的。
+5. 之前 PPT 截图用的测试数据保留不动：工单 193（residentId=1）、194（residentId=3）、195（residentId=5），通知 23 / 24，便于和 PPT 截图对账。
+6. 如果现场环境出故障：直接翻 PPT 第 16、17、19、20、22、23、24、25 页的真实截图，或播放本录屏。
+
+
+==================================================
+Part B 老师可能现场抽问的命令
+==================================================
+
+--------------------------------------------------
+B1 系统总览与健康检查
+--------------------------------------------------
+docker compose ps --format "table {{.Name}}\t{{.Status}}"
+Invoke-RestMethod http://localhost:8080/actuator/health | ConvertTo-Json -Compress
+Invoke-RestMethod http://localhost:8092/actuator/health | ConvertTo-Json -Compress
+Invoke-RestMethod http://localhost:8093/actuator/health | ConvertTo-Json -Compress
+Invoke-RestMethod http://localhost:8095/actuator/health | ConvertTo-Json -Compress
+Invoke-RestMethod http://localhost:8092/internal/resilience | ConvertTo-Json -Depth 5
+Invoke-RestMethod http://localhost:8095/internal/resilience | ConvertTo-Json -Depth 5
+
+# 如果老师想重新看登录返回：
+$login = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"admin","password":"admin123"}'
+$token = $login.token
+$login | ConvertTo-Json -Depth 3
+
+--------------------------------------------------
+B2 鉴权与异常状态码（401 / 403 / 404 / 409 / 429）
+--------------------------------------------------
+
+# 401：不带 Token 访问受保护接口
+Status 'GET' "$base/api/repair-tickets"
+
+# 居民登录（resident1 绑定 residentId=1）
+$rLogin = Invoke-RestMethod -Method Post -Uri "$base/api/auth/login" -ContentType 'application/json' -Body '{"username":"resident1","password":"resident123"}'
+$rToken = $rLogin.token
+
+# 403：居民替他人报修（residentId=2）
+Call 'POST' "$base/api/repair-tickets" $rToken '{"residentId":2,"title":"越权测试","description":"居民替他人报修","location":"1-101"}'
+
+# 403：居民执行管理员写操作（改工单状态）
+Call 'PATCH' "$base/api/repair-tickets/195/status" $rToken '{"status":"IN_PROGRESS"}'
+
+# 404：业主不存在（管理员请求，residentId=9999）
+Call 'POST' "$base/api/repair-tickets" $token '{"residentId":9999,"title":"不存在业主","description":"x","location":"x"}'
+
+# 409：工单配额已满（residentId=1 当前已有 2 张未完成工单）
+Call 'POST' "$base/api/repair-tickets" $token '{"residentId":1,"title":"配额已满测试","description":"x","location":"x"}'
+
+# 429：一秒内连续多次创建（用 residentId=9999，前 5 次 404，后面的 429；404 不计入熔断失败）
+1..8 | ForEach-Object {
+  Status 'POST' "$base/api/repair-tickets" $token '{"residentId":9999,"title":"限流测试","description":"x","location":"x"}'
+}
+
+# 429 原理：创建工单限流 5 个令牌/秒，拿不到立即 429
+# 503：停下游后创建（熔断实验里已演示；单次也会 503）
+docker compose stop resident-service
+Status 'POST' "$base/api/repair-tickets" $token '{"residentId":12,"title":"下游停机","description":"x","location":"x"}'
+docker compose start resident-service
+
+--------------------------------------------------
+B3 正常缴费闭环（居民缴本人账单 → 到账通知）
+--------------------------------------------------
+
+# 1) 查未缴账单，挑一张 resident_id=1 的 UNPAID 账单（下面用 $billId 代替）
+docker compose exec payment-db mysql --default-character-set=utf8mb4 -upayment_user -ppayment-pass-123 payment_db -e "SELECT id,resident_id,repair_ticket_id,title,amount,status FROM bills WHERE status='UNPAID' ORDER BY id DESC LIMIT 8;"
+
+# 2) 把上一步查到的本人账单 id 填进来，用 resident1 缴费 → HTTP 200，status=PAID
+$billId = 28
+Call 'POST' "$base/api/payments/bills/$billId/pay" $rToken '{"method":"WECHAT","transactionNo":"DEMO-WECHAT-001"}'
+
+# 3) 再缴一次同一张账单 → HTTP 409（状态机只允许 UNPAID → PAID）
+Call 'POST' "$base/api/payments/bills/$billId/pay" $rToken '{"method":"WECHAT"}'
+
+# 4) 居民缴他人账单 → HTTP 403（从第 1 步结果里找一张 resident_id 不是 1 的账单 id）
+$otherBillId = 29
+Call 'POST' "$base/api/payments/bills/$otherBillId/pay" $rToken '{"method":"WECHAT"}'
+
+# 5) 核对：bills 变 PAID、payment_records 新增流水、通知表新增到账通知
+docker compose exec payment-db mysql --default-character-set=utf8mb4 -upayment_user -ppayment-pass-123 payment_db -e "SELECT id,resident_id,title,amount,status,paid_at FROM bills WHERE id=$billId; SELECT id,bill_id,resident_id,amount,method,transaction_no FROM payment_records ORDER BY id DESC LIMIT 3;"
+docker compose exec notice-db mysql --default-character-set=utf8mb4 -unotice_user -pnotice-pass-123 notice_db -e "SELECT id,bill_id,resident_id,title,method,amount,received_at FROM payment_notifications ORDER BY id DESC LIMIT 3;"
+
+--------------------------------------------------
+B4 数据库与表结构（老师问“打开数据库看看”）
+--------------------------------------------------
+docker compose exec repair-db mysql --default-character-set=utf8mb4 -urepair_user -prepair-pass-123 repair_db -e "SHOW TABLES; SELECT id,title,status,resident_id,amount FROM repair_tickets ORDER BY id DESC LIMIT 5;"
+docker compose exec payment-db mysql --default-character-set=utf8mb4 -upayment_user -ppayment-pass-123 payment_db -e "SHOW TABLES; SELECT id,repair_ticket_id,resident_id,title,amount,status FROM bills ORDER BY id DESC LIMIT 5; SELECT id,bill_id,resident_id,amount,method FROM payment_records ORDER BY id DESC LIMIT 5;"
+docker compose exec notice-db mysql --default-character-set=utf8mb4 -unotice_user -pnotice-pass-123 notice_db -e "SHOW TABLES; SELECT id,ticket_id,resident_id,title,status FROM ticket_notifications ORDER BY id DESC LIMIT 5; SELECT id,bill_id,resident_id,title,method,amount FROM payment_notifications ORDER BY id DESC LIMIT 5;"
+docker compose exec resident-db mysql --default-character-set=utf8mb4 -uresident_user -president-pass-123 resident_db -e "SHOW TABLES; SELECT id,full_name,phone,building FROM residents ORDER BY id DESC LIMIT 5;"
+
+# 说明：mysql -u 用户 -p 密码 用的是 compose.yaml 的默认演示密码；
+# 如果 .env 改过密码，把 -p 后的值换成对应密码即可。
+
+--------------------------------------------------
+B5 现场改参数：Nacos 动态刷新工单配额（2 → 3）
+--------------------------------------------------
+# 1) 浏览器打开 http://localhost:18081（Nacos 控制台）→ 配置管理 → 配置列表
+#    → PERSONAL_GROUP → repair-service-dev.yaml → 编辑
+# 2) 把 repair.feature.max-open-tickets-per-resident: 2 改成 3 → 发布
+# 3) 等 1~2 秒，用已经满配额的业主 residentId=1 创建报修 → 应该 HTTP 201（原来会 409）
+Call 'POST' "$base/api/repair-tickets" $token '{"residentId":1,"title":"动态配额演示","description":"配额 2 改为 3","location":"1-301"}'
+# 4) 演示完改回 2 并发布；再用 residentId=1 创建 → 又变回 409
+Call 'POST' "$base/api/repair-tickets" $token '{"residentId":1,"title":"配额恢复验证","description":"配额改回 2","location":"1-301"}'
+
+# 若要看自动化验证脚本内容（老师要求展示脚本时）：
+Get-Content scripts\config-test.sh -TotalCount 80
+
+--------------------------------------------------
+B6 现场扩容：resident-service 2 个实例（Nacos 负载均衡）
+--------------------------------------------------
+docker compose up -d --no-recreate --scale resident-service=2 resident-service
+docker compose ps --format "table {{.Name}}\t{{.Status}}" | Select-String 'resident-service'
+# 打开 Nacos 控制台 → 服务管理 → 服务列表 → PERSONAL_GROUP → resident-service，应看到 2 个实例
+# 恢复单实例：
+docker compose up -d --no-recreate --scale resident-service=1 resident-service
+docker compose ps --format "table {{.Name}}\t{{.Status}}" | Select-String 'resident-service'
+
+--------------------------------------------------
+B7 RabbitMQ：交换机 / 队列 / 绑定 / 死信
+--------------------------------------------------
+docker compose exec rabbitmq rabbitmqctl list_exchanges name type | Select-String 'repair|payment'
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged | Select-String 'repair-ticket-created|bill-paid'
+docker compose exec rabbitmq rabbitmqctl list_bindings | Select-String 'repair|payment'
+# 管理台 http://localhost:15672 → Exchanges / Queues and Streams 可直接看到
+# 死信队列：notice.repair-ticket-created.dlq、payment.repair-ticket-created.dlq、notice.bill-paid.dlq
+
+--------------------------------------------------
+B8 可观测性（监控 / 链路 / 指标）
+--------------------------------------------------
+# 浏览器：
+#   Grafana    http://localhost:3000    大盘 resident-services-overview
+#   Prometheus http://localhost:9090    查询 resilience4j_circuitbreaker_state
+#   Zipkin     http://localhost:9411    查看 Gateway → Repair → Resident / Payment → Notice 链路
+#   Nacos      http://localhost:18081   服务列表 / 配置列表
+# Prometheus 常用查询：
+#   resilience4j_circuitbreaker_state
+#   resilience4j_circuitbreaker_calls_seconds_count
+#   resilience4j_ratelimiter_available_permissions
+#   http_server_requests_seconds_count
+
+--------------------------------------------------
+B9 日志与重建（老师问“看日志 / 改代码怎么生效”）
+--------------------------------------------------
+docker compose logs --tail 20 repair-service
+docker compose logs --tail 20 notice-service
+docker compose logs --tail 20 gateway-service
+docker compose logs --tail 20 payment-service
+# 改了某个服务代码后只重建该服务：
+# docker compose up -d --build --force-recreate repair-service
+# 全部重建：
+# docker compose up -d --build
+# 注意：docker compose down 不要加 -v（会清空数据库卷）
+
+
+==================================================
+Part C 速查表
+==================================================
+
+账号：
+  admin / admin123        ROLE_ADMIN
+  resident1 / resident123 ROLE_RESIDENT（绑定 residentId=1）
+
+关键端口：
+  Gateway 8080（统一入口）｜repair 8092｜notice 8093｜payment 8095
+  resident-db 3311｜repair-db 3312｜notice-db 3313｜auth-db 3314｜payment-db 3315
+  Nacos 18081｜RabbitMQ 15672｜Zipkin 9411｜Prometheus 9090｜Grafana 3000
+
+关键接口：
+  POST /api/auth/login
+  POST /api/repair-tickets
+  GET  /api/repair-tickets?residentId=...
+  POST /api/payments/bills/{id}/pay      body: {"method":"WECHAT"}
+  GET  /api/payments/bills?residentId=...
+  GET  /api/notifications
+  探针 GET http://localhost:8092/internal/resilience
+  探针 GET http://localhost:8095/internal/resilience
+
+熔断参数：窗口 10 次｜最少 5 次｜失败率 ≥50%｜打开 10 秒｜半开 3 次｜404 不计失败｜失败返回 503
+限流参数：创建工单 5 个令牌/秒，timeout=0，超出 429
+配额：dev 环境每业主未完成工单（OPEN + IN_PROGRESS）上限 2，超出 409
+幂等：账单按 repairTicketId 唯一约束；通知按 event_id 唯一约束
+状态码：401 未登录/验签失败｜403 越权/角色不符｜404 业主或资源不存在｜409 配额满/重复缴费｜429 限流｜503 下游不可用或熔断打开

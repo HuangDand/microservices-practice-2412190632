@@ -29,6 +29,9 @@ public class BootDataInitializer implements CommandLineRunner {
     private String residentUsername;
     @Value("${auth.bootstrap.resident-password:resident123}")
     private String residentPassword;
+    /** 居民演示账号绑定的业主档案 ID（resident_db.residents.id），可通过配置覆盖。 */
+    @Value("${auth.bootstrap.resident-id:1}")
+    private Long residentId;
 
     public BootDataInitializer(UserRepository users, BCryptPasswordEncoder encoder) {
         this.users = users;
@@ -37,17 +40,26 @@ public class BootDataInitializer implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        ensure(adminUsername, adminPassword, "ROLE_ADMIN");
-        ensure(residentUsername, residentPassword, "ROLE_RESIDENT");
+        ensure(adminUsername, adminPassword, "ROLE_ADMIN", null);
+        ensure(residentUsername, residentPassword, "ROLE_RESIDENT", residentId);
     }
 
-    private void ensure(String username, String rawPassword, String roles) {
-        if (users.existsByUsername(username)) {
-            log.info("[Auth] 账号已存在，跳过: {}", username);
+    private void ensure(String username, String rawPassword, String roles, Long boundResidentId) {
+        var existing = users.findByUsername(username);
+        if (existing.isPresent()) {
+            User u = existing.get();
+            // 旧库升级：已存在的居民账号还没有 resident_id 时补齐绑定
+            if (boundResidentId != null && u.getResidentId() == null) {
+                u.bindResident(boundResidentId);
+                users.save(u);
+                log.info("[Auth] 补齐居民账号绑定: username={} residentId={}", username, boundResidentId);
+            } else {
+                log.info("[Auth] 账号已存在，跳过: {}", username);
+            }
             return;
         }
-        User u = new User(username, encoder.encode(rawPassword), roles);
+        User u = new User(username, encoder.encode(rawPassword), roles, boundResidentId);
         users.save(u);
-        log.info("[Auth] 预置账号: username={} roles={}", username, roles);
+        log.info("[Auth] 预置账号: username={} roles={} residentId={}", username, roles, boundResidentId);
     }
 }

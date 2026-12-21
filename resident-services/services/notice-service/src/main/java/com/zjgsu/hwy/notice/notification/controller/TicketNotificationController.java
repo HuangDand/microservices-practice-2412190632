@@ -1,7 +1,9 @@
 package com.zjgsu.hwy.notice.notification.controller;
 
+import com.zjgsu.hwy.common.CurrentUser;
 import com.zjgsu.hwy.notice.notification.model.TicketNotification;
 import com.zjgsu.hwy.notice.notification.service.TicketNotificationService;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,7 +18,7 @@ public class TicketNotificationController {
     }
 
     @GetMapping
-    public List<TicketNotification> list() {
-        return notifications.list();
+    public List<TicketNotification> list(HttpServletRequest req) {
+        return notifications.list(CurrentUser.from(req));
     }
 }

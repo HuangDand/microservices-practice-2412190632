@@ -31,6 +31,10 @@ public class User {
     @Column(nullable = false, length = 256)
     private String roles;
 
+    /** 居民账号绑定的业主档案 ID（resident_db.residents.id）；管理员为空。 */
+    @Column(name = "resident_id")
+    private Long residentId;
+
     @Column(nullable = false)
     private boolean enabled = true;
 
@@ -40,16 +44,21 @@ public class User {
     // JPA 默认构造器
     public User() {}
 
-    public User(String username, String passwordHash, String roles) {
+    public User(String username, String passwordHash, String roles, Long residentId) {
         this.username = username;
         this.passwordHash = passwordHash;
         this.roles = roles;
+        this.residentId = residentId;
     }
+
+    /** 为已存在的居民账号补齐业主绑定（首次升级时使用）。 */
+    public void bindResident(Long residentId) { this.residentId = residentId; }
 
     public Long getId() { return id; }
     public String getUsername() { return username; }
     public String getPasswordHash() { return passwordHash; }
     public String getRoles() { return roles; }
+    public Long getResidentId() { return residentId; }
     public boolean isEnabled() { return enabled; }
     public Instant getCreatedAt() { return createdAt; }
 

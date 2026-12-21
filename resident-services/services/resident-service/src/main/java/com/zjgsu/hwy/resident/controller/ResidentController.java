@@ -1,9 +1,11 @@
 package com.zjgsu.hwy.resident.controller;
+import com.zjgsu.hwy.common.CurrentUser;
 import com.zjgsu.hwy.resident.dto.CreateResidentRequest;
 import com.zjgsu.hwy.resident.dto.UpdateResidentRequest;
 import com.zjgsu.hwy.resident.model.Resident;
 import com.zjgsu.hwy.resident.service.ResidentService;
 import com.zjgsu.hwy.system.web.SystemStatusController;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -22,9 +24,11 @@ public class ResidentController {
  @PostMapping public ResponseEntity<Resident> create(@Valid @RequestBody CreateResidentRequest r, HttpServletResponse resp){
   Resident x=service.create(r); writeInstanceHeader(resp); return ResponseEntity.created(URI.create("/api/residents/"+x.getId())).body(x);
  }
- @GetMapping public List<Resident> list(@RequestParam(required=false) String keyword){return service.list(keyword);}
- @GetMapping("/{id}") public Resident get(@PathVariable Long id, HttpServletResponse resp){
-  Resident x=service.get(id); writeInstanceHeader(resp); return x;
+ @GetMapping public List<Resident> list(@RequestParam(required=false) String keyword, HttpServletRequest req){
+  return service.list(keyword, CurrentUser.from(req));
+ }
+ @GetMapping("/{id}") public Resident get(@PathVariable Long id, HttpServletRequest req, HttpServletResponse resp){
+  Resident x=service.get(id, CurrentUser.from(req)); writeInstanceHeader(resp); return x;
  }
  @PatchMapping("/{id}") public Resident update(@PathVariable Long id,@Valid @RequestBody UpdateResidentRequest r){
   return service.update(id,r);

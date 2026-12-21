@@ -10,6 +10,7 @@ import com.zjgsu.hwy.common.ServiceUnavailableException;
 import feign.FeignException;
 import feign.Request;
 import feign.RequestTemplate;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,7 +22,8 @@ import org.junit.jupiter.api.Test;
 class ResidentClientTest {
 
     private final ResidentFeignClient feign = mock(ResidentFeignClient.class);
-    private final ResidentClient client = new ResidentClient(feign);
+    private final ResidentClient client =
+            new ResidentClient(feign, CircuitBreaker.ofDefaults("residentService"));
 
     private static Request dummyRequest() {
         return Request.create(Request.HttpMethod.GET, "http://resident-service/api/residents/999",

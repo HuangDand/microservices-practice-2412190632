@@ -95,25 +95,62 @@ code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
     "${GATEWAY_URL}/api/repair-tickets")"
 assert_code "${code}" "200" "管理员 Token 访问 GET /api/repair-tickets → 200"
 
-# ---------- 4) 越权测试：业主 Token 访问管理接口 → 403 ----------
+# ---------- 4) 居民权限与数据隔离 ----------
 echo
-echo "--- 4/4 低权限越权应被拒绝 ---"
+echo "--- 4/4 居民权限与数据隔离 ---"
+# resident1 固定绑定业主 #1：本人报修应通过网关鉴权并进入业务逻辑
+# 201 = 创建成功；409 = 该业主未完成工单已达配额上限（属于业务规则，说明已通过角色校验）
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
     -X POST \
     -H "Authorization: Bearer ${RESIDENT_TOKEN}" \
     -H 'Content-Type: application/json' \
-    -d '{"residentId":1,"title":"越权测试","description":"x","location":"y"}' \
+    -d '{"residentId":1,"title":"居民本人报修","description":"x","location":"y"}' \
     "${GATEWAY_URL}/api/repair-tickets")"
-assert_code "${code}" "403" "业主 Token 越权 POST /api/repair-tickets → 403"
+if [ "${code}" = "201" ] || [ "${code}" = "409" ]; then
+    pass "居民 Token 为本人（residentId=1）POST /api/repair-tickets → 已放行（${code}）"
+else
+    fail "居民 Token 为本人报修应返回 201 或 409，实际 ${code}"
+fi
 
-# 管理员 Token 访问管理接口应成功
+# 居民替他人报修 → 403（服务端以 Token 绑定的业主为准）
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+    -X POST \
+    -H "Authorization: Bearer ${RESIDENT_TOKEN}" \
+    -H 'Content-Type: application/json' \
+    -d '{"residentId":2,"title":"越权测试","description":"x","location":"y"}' \
+    "${GATEWAY_URL}/api/repair-tickets")"
+assert_code "${code}" "403" "居民 Token 替他人（residentId=2）报修 → 403"
+
+# 居民仍不能执行管理员写操作（改状态）→ 403
+code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+    -X PATCH \
+    -H "Authorization: Bearer ${RESIDENT_TOKEN}" \
+    -H 'Content-Type: application/json' \
+    -d '{"status":"IN_PROGRESS"}' \
+    "${GATEWAY_URL}/api/repair-tickets/1/status")"
+assert_code "${code}" "403" "居民 Token PATCH /api/repair-tickets/1/status → 403"
+
+# 居民查询业主列表只返回本人一条（id=1）
+residents_body="$(curl -sS --max-time 8 -H "Authorization: Bearer ${RESIDENT_TOKEN}" "${GATEWAY_URL}/api/residents")"
+residents_count="$(printf '%s' "${residents_body}" | grep -oE '"id":[0-9]+' | wc -l | tr -d ' ')"
+if [ "${residents_count}" = "1" ] && printf '%s' "${residents_body}" | grep -q '"id":1'; then
+    pass "居民 GET /api/residents 只返回本人（id=1）"
+else
+    fail "居民 GET /api/residents 应只返回本人一条，实际: ${residents_body}"
+fi
+
+# 管理员 Token 访问管理接口应成功（201 创建成功；409 为工单配额业务规则，均说明已通过鉴权）
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
     -X POST \
     -H "Authorization: Bearer ${ADMIN_TOKEN}" \
     -H 'Content-Type: application/json' \
     -d '{"residentId":1,"title":"admin-create","description":"x","location":"y"}' \
     "${GATEWAY_URL}/api/repair-tickets")"
-assert_code "${code}" "201" "管理员 Token POST /api/repair-tickets → 201"
+if [ "${code}" = "201" ] || [ "${code}" = "409" ]; then
+    pass "管理员 Token POST /api/repair-tickets → 已放行（${code}）"
+else
+    fail "管理员 Token POST /api/repair-tickets 应返回 201 或 409，实际 ${code}"
+fi
 
 # ---------- 汇总 ----------
 echo

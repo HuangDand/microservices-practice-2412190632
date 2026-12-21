@@ -10,9 +10,10 @@ public record LoginResponse(
         String tokenType,
         String username,
         List<String> roles,
+        Long residentId,
         Instant expiresAt
 ) {
     public static LoginResponse from(AuthService.LoginResult r) {
-        return new LoginResponse(r.token(), r.tokenType(), r.username(), r.roles(), r.expiresAt());
+        return new LoginResponse(r.token(), r.tokenType(), r.username(), r.roles(), r.residentId(), r.expiresAt());
     }
 }
